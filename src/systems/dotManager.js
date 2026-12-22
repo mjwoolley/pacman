@@ -1,4 +1,4 @@
-import { CELL, MAZE_OFFSET_Y, COLORS, SCORE } from "../constants.js";
+import { SCORE } from "../constants.js";
 import { MAZE_DATA } from "../maze.js";
 import { gameState } from "./gameState.js";
 import { soundManager } from "./soundManager.js";
@@ -33,6 +33,8 @@ export class DotManager {
     soundManager.playChomp();
     const tile = MAZE_DATA[row][col];
     gameState.addScore(tile === 3 ? SCORE.POWER_PELLET : SCORE.DOT);
+    // Like the arcade, halt Pac-Man 1 frame per dot and 3 per power pellet
+    pacman.eatPause = (tile === 3 ? 3 : 1) / 60;
     gameState.dotsRemaining--;
     this.onEatDot?.(row, col);
 
@@ -43,29 +45,6 @@ export class DotManager {
 
     if (gameState.dotsRemaining === 0) {
       gameState.won = true;
-    }
-  }
-
-  draw(ctx, timestamp) {
-    for (const key of this.dots) {
-      const [row, col] = key.split(",").map(Number);
-      const tile = MAZE_DATA[row][col];
-      const x = col * CELL + CELL / 2;
-      const y = row * CELL + MAZE_OFFSET_Y + CELL / 2;
-
-      if (tile === 3) {
-        if (Math.floor(timestamp / 200) % 2 === 0) {
-          ctx.fillStyle = COLORS.POWER_PELLET;
-          ctx.beginPath();
-          ctx.arc(x, y, 8, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else {
-        ctx.fillStyle = COLORS.DOT;
-        ctx.beginPath();
-        ctx.arc(x, y, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
   }
 

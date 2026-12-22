@@ -1,12 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { Pacman } from "./pacman.js";
-import { CELL, MAZE_COLS, PACMAN_START, DIR } from "../constants.js";
+import { DotManager } from "../systems/dotManager.js";
+import { gameState } from "../systems/gameState.js";
+import { CELL, MAZE_COLS, PACMAN_START, MAX_SPEED, DIR } from "../constants.js";
 
 describe("Pacman", () => {
   it("getTile() returns correct tile for starting position", () => {
     const pac = new Pacman();
     const tile = pac.getTile();
-    expect(tile.col).toBe(PACMAN_START.col);
+    expect(tile.col).toBe(Math.ceil(PACMAN_START.col));
     expect(tile.row).toBe(PACMAN_START.row);
   });
 
@@ -84,9 +86,39 @@ describe("Pacman", () => {
     pac.dir = DIR.RIGHT;
     pac.startDeath();
     pac.resetPosition();
-    expect(pac.getTile().col).toBe(PACMAN_START.col);
+    expect(pac.getTile().col).toBe(Math.ceil(PACMAN_START.col));
     expect(pac.getTile().row).toBe(PACMAN_START.row);
     expect(pac.isDying()).toBe(false);
     expect(pac.dir).toEqual(DIR.NONE);
+  });
+
+  it("runs at 80% of full speed on level 1, 71% while eating dots", () => {
+    gameState.reset();
+    const run = (eating) => {
+      const pac = new Pacman();
+      const dots = new DotManager();
+      pac.x = CELL * 1.5;
+      pac.y = CELL * 5.5; // long straight row full of dots
+      pac.dir = DIR.RIGHT;
+      const start = pac.x;
+      for (let i = 0; i < 120; i++) {
+        pac.update(1 / 60);
+        if (eating) dots.checkCollection(pac);
+      }
+      return (pac.x - start) / 2 / MAX_SPEED;
+    };
+    expect(run(false)).toBeCloseTo(0.8, 2);
+    expect(run(true)).toBeCloseTo(0.71, 1);
+  });
+
+  it("keeps facing the wall it stopped at", () => {
+    const pac = new Pacman();
+    pac.x = CELL * 2.5;
+    pac.y = CELL * 5.5;
+    pac.setDirection(DIR.LEFT);
+    for (let i = 0; i < 60; i++) pac.update(1 / 60);
+    expect(pac.dir).toEqual(DIR.NONE);
+    expect(pac.facing).toEqual(DIR.LEFT);
+    expect(pac.getTile().col).toBe(1);
   });
 });

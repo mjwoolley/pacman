@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { GhostManager } from './ghostManager.js';
 import { gameState } from './gameState.js';
-import { DIR, CELL, GHOST_MODE, FRIGHTENED_DURATION, SCORE } from '../constants.js';
+import { DIR, CELL, GHOST_MODE, SCORE } from '../constants.js';
 
 function mockPacman(col = 14, row = 23, dir = DIR.LEFT) {
   return {
@@ -54,11 +54,10 @@ describe('GhostManager', () => {
     expect(inky.exitingHouse).toBe(true);
   });
 
-  it('Clyde exits at 60 dots eaten', () => {
+  it('Clyde exits 60 dots after Inky', () => {
     const pac = mockPacman();
     const clyde = gm.ghosts[3];
-    // 244 - 184 = 60
-    gameState.dotsRemaining = 184;
+    gameState.dotsRemaining = 244 - 90;
     gm.update(0.016, pac);
     expect(clyde.exitingHouse).toBe(true);
   });
@@ -121,11 +120,11 @@ describe('Frightened mode', () => {
     expect(gameState.score).toBe(totalScore);
   });
 
-  it('frightened mode expires after FRIGHTENED_DURATION', () => {
+  it('frightened mode expires after 6s on level 1', () => {
     const pac = mockPacman();
     gm.triggerFrightened();
     expect(gm.ghosts[0].mode).toBe(GHOST_MODE.FRIGHTENED);
-    // Advance past FRIGHTENED_DURATION (6 seconds)
+    // Advance past 6 seconds
     gm.update(6.1, pac);
     expect(gm.frightenedActive).toBe(false);
     expect(gm.ghosts[0].mode).not.toBe(GHOST_MODE.FRIGHTENED);
@@ -144,5 +143,26 @@ describe('Frightened mode', () => {
     // Advance 3 more seconds — should still be active (reset timer)
     gm.update(3.0, pac);
     expect(gm.frightenedActive).toBe(true);
+  });
+
+  it('freezes the action and hides the ghost while its points show', () => {
+    const blinky = gm.ghosts[0];
+    blinky.mode = GHOST_MODE.FRIGHTENED;
+    const pac = mockPacman(14, 11);
+    blinky.x = pac.x;
+    gm.checkGhostCollision(pac);
+    expect(blinky.hidden).toBe(true);
+    expect(gm.updateFreeze(0.5)).toBe(true);
+    gm.updateFreeze(0.6);
+    expect(blinky.hidden).toBe(false);
+    expect(gm.updateFreeze(0.1)).toBe(false);
+  });
+
+  it('only reverses ghosts on levels with no frightened time', () => {
+    gameState.level = 19;
+    gm.triggerFrightened();
+    expect(gm.frightenedActive).toBe(false);
+    expect(gm.ghosts[0].mode).toBe('scatter');
+    expect(gm.ghosts[0].dir).toEqual(DIR.RIGHT);
   });
 });

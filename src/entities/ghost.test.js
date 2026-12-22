@@ -1,6 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { Ghost, isGhostPassable, getAvailableDirections } from './ghost.js';
-import { CELL, DIR, COLORS, GHOST_MODE, BASE_SPEED, GHOST_SPEED_FACTOR } from '../constants.js';
+import { CELL, DIR, COLORS, GHOST_MODE, MAX_SPEED } from '../constants.js';
+import { gameState } from '../systems/gameState.js';
 
 function makeGhost(overrides = {}) {
   return new Ghost(
@@ -184,27 +185,49 @@ describe('Frightened mode', () => {
   });
 });
 
-describe('Ghost speed values', () => {
-  it('initializes with speed = BASE_SPEED * GHOST_SPEED_FACTOR', () => {
-    const g = makeGhost();
-    expect(g.speed).toBe(BASE_SPEED * GHOST_SPEED_FACTOR);
-  });
+describe('Ghost speeds', () => {
+  beforeEach(() => gameState.reset());
 
-  it('sets frightened speed to BASE_SPEED * GHOST_SPEED_FACTOR * 0.5', () => {
-    const g = makeGhost({ startCol: 6, startRow: 5, startDir: DIR.LEFT });
+  it('uses the arcade percentages for level 1', () => {
+    const g = makeGhost({ name: 'pinky' });
+    expect(g.getSpeed()).toBe(0.75);
     g.mode = GHOST_MODE.FRIGHTENED;
-    const pac = mockPacman();
-    g.update(0.016, pac, null); // tick to trigger speed assignment
-    expect(g.speed).toBeCloseTo(BASE_SPEED * GHOST_SPEED_FACTOR * 0.5);
+    expect(g.getSpeed()).toBe(0.5);
+    g.y = 14 * CELL + CELL / 2;
+    g.x = 2 * CELL;
+    expect(g.getSpeed()).toBe(0.4); // tunnel
   });
 
-  it('sets eaten speed to BASE_SPEED * GHOST_SPEED_FACTOR * 2', () => {
-    const g = makeGhost({ startCol: 6, startRow: 5, startDir: DIR.LEFT });
-    g.mode = GHOST_MODE.EATEN;
-    g.eaten = true;
-    const pac = mockPacman();
-    g.update(0.016, pac, null);
-    expect(g.speed).toBeCloseTo(BASE_SPEED * GHOST_SPEED_FACTOR * 2);
+  it('speeds up on later levels', () => {
+    const g = makeGhost({ name: 'pinky' });
+    gameState.level = 2;
+    expect(g.getSpeed()).toBe(0.85);
+    gameState.level = 5;
+    expect(g.getSpeed()).toBe(0.95);
+  });
+
+  it('only Blinky speeds up as dots run out', () => {
+    const blinky = makeGhost();
+    const pinky = makeGhost({ name: 'pinky' });
+    gameState.dotsRemaining = 20;
+    expect(blinky.getSpeed()).toBe(0.8);
+    gameState.dotsRemaining = 10;
+    expect(blinky.getSpeed()).toBe(0.85);
+    expect(pinky.getSpeed()).toBe(0.75);
+  });
+
+  it('moves smoothly, covering exactly speed x time', () => {
+    const g = makeGhost({ name: 'pinky', startCol: 13.5 });
+    g.mode = 'chase';
+    let travelled = 0;
+    for (let i = 0; i < 300; i++) {
+      const { x, y } = g;
+      g.update(1 / 60, mockPacman(6, 5), null);
+      const moved = Math.abs(g.x - x) + Math.abs(g.y - y);
+      expect(moved).toBeLessThanOrEqual((0.75 * MAX_SPEED) / 60 + 1e-6);
+      travelled += moved;
+    }
+    expect(travelled).toBeCloseTo(0.75 * MAX_SPEED * 5, 3);
   });
 });
 
@@ -220,27 +243,26 @@ describe('Eaten mode', () => {
     expect(available.some(d => d.x === g.dir.x && d.y === g.dir.y)).toBe(true);
   });
 
-  it('resets mode to SCATTER when eaten ghost reaches gate area (PAC-18)', () => {
-    // Place ghost exactly at the gate tile (col 13, row 11) — within the trigger zone
-    const g = makeGhost({ startCol: 13, startRow: 11, startDir: DIR.RIGHT });
+  it('goes in through the door, revives, and comes back out dangerous (PAC-18)', () => {
+    const g = makeGhost({ startCol: 6, startRow: 5, startDir: DIR.LEFT });
     g.mode = GHOST_MODE.EATEN;
     g.eaten = true;
     const pac = mockPacman();
-    g.update(0.016, pac, null);
-    // After reaching gate: mode must be SCATTER (not EATEN)
+    const tick = (until) => {
+      for (let i = 0; i < 1200 && !until(); i++) g.update(1 / 60, pac, null);
+      expect(until()).toBe(true);
+    };
+    tick(() => g.enteringHouse);
+    tick(() => g.exitingHouse);
     expect(g.mode).toBe(GHOST_MODE.SCATTER);
     expect(g.eaten).toBe(false);
-    expect(g.exitingHouse).toBe(true);
+    tick(() => !g.inHouse);
+    expect(g.exitingHouse).toBe(false);
+    expect(g.getTile().row).toBe(11);
   });
 
-  it('exiting ghost is NOT in EATEN mode so collisionManager will kill Pac-Man (PAC-18)', () => {
-    const g = makeGhost({ startCol: 13, startRow: 11, startDir: DIR.RIGHT });
-    g.mode = GHOST_MODE.EATEN;
-    g.eaten = true;
-    const pac = mockPacman();
-    g.update(0.016, pac, null);
-    // Ghost should no longer be in EATEN mode — collision system will handle it normally
-    expect(g.mode).not.toBe(GHOST_MODE.EATEN);
+  it('never wanders into the house through the door when not eaten', () => {
+    expect(getAvailableDirections(11, 13, DIR.LEFT)).toEqual([DIR.LEFT]);
   });
 
   it('ghostManager mode sync corrects SCATTER ghost to current globalMode after exit (PAC-18)', () => {
