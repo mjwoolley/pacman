@@ -17,7 +17,14 @@ Open http://localhost:3000/pacman/
 
 ## Controls
 
+- **Any key** — Start (browsers only allow sound after a key press)
 - **Arrow keys** — Move Pac-Man
+
+## Accuracy
+
+- Speeds, scatter/chase timing, frightened time and fruit follow the arcade's per-level tables (`src/levels.js`)
+- Sounds are synthesized by a small model of the arcade's 3-voice sound chip (`src/systems/wsg.js`)
+- Sprites are hand-drawn 16x16 pixel art (`src/sprites.js`)
 
 ## Tech
 

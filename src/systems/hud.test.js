@@ -1,46 +1,22 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { HUD } from './hud.js';
+import { HUD, recentFruits } from './hud.js';
+import { drawFruit, drawPacman } from '../sprites.js';
+import { gameState } from './gameState.js';
+
+vi.mock('../sprites.js', () => ({ drawFruit: vi.fn(), drawPacman: vi.fn() }));
 
 describe('HUD', () => {
-  let hud;
+  beforeEach(() => gameState.reset());
 
-  beforeEach(() => {
-    hud = new HUD();
+  it('lists fruits for the levels so far, at most seven', () => {
+    expect(recentFruits(1)).toEqual(['CHERRY']);
+    expect(recentFruits(3)).toEqual(['CHERRY', 'STRAWBERRY', 'ORANGE']);
+    expect(recentFruits(20)).toEqual(Array(7).fill('KEY'));
   });
 
-  it('starts with 0 fruits collected', () => {
-    expect(hud.fruitsCollected).toBe(0);
-  });
-
-  it('tracks collected fruits', () => {
-    hud.collectFruit();
-    expect(hud.fruitsCollected).toBe(1);
-    hud.collectFruit();
-    expect(hud.fruitsCollected).toBe(2);
-  });
-
-  it('resets fruit count', () => {
-    hud.collectFruit();
-    hud.collectFruit();
-    hud.reset();
-    expect(hud.fruitsCollected).toBe(0);
-  });
-
-  it('draw does not throw', () => {
-    const ctx = {
-      fillStyle: '',
-      font: '',
-      textAlign: '',
-      textBaseline: '',
-      fillText: vi.fn(),
-      beginPath: vi.fn(),
-      arc: vi.fn(),
-      fill: vi.fn(),
-      lineTo: vi.fn(),
-      stroke: vi.fn(),
-      strokeStyle: '',
-      lineWidth: 0,
-    };
-    expect(() => hud.draw(ctx)).not.toThrow();
+  it('draws spare lives and level fruits', () => {
+    new HUD().draw({ fillRect: vi.fn() });
+    expect(drawPacman).toHaveBeenCalledTimes(2);
+    expect(drawFruit).toHaveBeenCalledTimes(1);
   });
 });

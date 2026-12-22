@@ -80,13 +80,21 @@ describe('Fruit', () => {
     expect(fruit.active).toBe(false);
   });
 
+  it('awards the fruit for the current level', () => {
+    gameState.level = 13;
+    gameState.dotsRemaining = 244 - 70;
+    fruit.update(0);
+    fruit.checkCollection(mockPacman);
+    expect(gameState.score).toBe(SCORE.KEY);
+  });
+
   it('shows score popup on collection', () => {
     gameState.dotsRemaining = 244 - 70;
     fruit.update(0);
     fruit.checkCollection(mockPacman);
 
     expect(fruit.scorePopup).not.toBeNull();
-    expect(fruit.scorePopup.text).toBe(String(SCORE.CHERRY));
+    expect(fruit.scorePopup.points).toBe(SCORE.CHERRY);
     expect(fruit.scorePopup.timer).toBeCloseTo(1.0);
   });
 

@@ -1,5 +1,9 @@
-import { CELL, MAZE_COLS, MAZE_ROWS, MAZE_OFFSET_Y, COLORS } from "../constants.js";
+import { CELL, PX, MAZE_COLS, MAZE_ROWS, TUNNEL_ROW, MAZE_OFFSET_Y, COLORS } from "../constants.js";
 import { MAZE_DATA } from "../maze.js";
+import { drawPellet } from "../sprites.js";
+
+const PELLET_BLINK_MS = (10 / 60) * 1000;
+const HOUSE = { top: 12, bottom: 16, left: 10, right: 17 };
 
 /**
  * Returns true if the tile at (row, col) is a wall (type 1).
@@ -12,12 +16,23 @@ export function isWall(row, col) {
   return MAZE_DATA[row][col] === 1;
 }
 
+function isHouse(row, col) {
+  return row >= HOUSE.top && row <= HOUSE.bottom && col >= HOUSE.left && col <= HOUSE.right;
+}
+
+/** Open floor Pac-Man can reach, i.e. not the dead space beside the tunnels. */
+function isCorridor(row, col) {
+  if (row < 0 || row >= MAZE_ROWS || isWall(row, col) || isHouse(row, col)) return false;
+  if (col < 0 || col >= MAZE_COLS) return row === TUNNEL_ROW;
+  const besideTunnel = (row >= 10 && row <= 12) || (row >= 16 && row <= 18);
+  return !(besideTunnel && (col < 5 || col > 22));
+}
+
 export class MazeRenderer {
   constructor() {
     this.dots = new Set();
     this._initDots();
-    // Pre-render walls to an offscreen canvas for performance
-    this._wallCanvas = null;
+    this._wallPath = null; // built on first draw
   }
 
   _initDots() {
@@ -33,211 +48,119 @@ export class MazeRenderer {
     this.dots.delete(`${row},${col}`);
   }
 
-  _renderWalls() {
-    const width = MAZE_COLS * CELL;
-    const height = MAZE_ROWS * CELL + MAZE_OFFSET_Y;
-    const offscreen = document.createElement("canvas");
-    offscreen.width = width;
-    offscreen.height = height + CELL;
-    const ctx = offscreen.getContext("2d");
-
-    const LINE_WIDTH = 3;
-    const HALF = CELL / 2;
-    const INSET = 3; // pixels inset from cell edge
-    const R = 5; // corner rounding radius
-
-    ctx.strokeStyle = COLORS.WALL;
-    ctx.lineWidth = LINE_WIDTH;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-
-    for (let row = 0; row < MAZE_ROWS; row++) {
-      for (let col = 0; col < MAZE_COLS; col++) {
-        if (!isWall(row, col)) continue;
-
-        const x = col * CELL;
-        const y = row * CELL + MAZE_OFFSET_Y;
-
-        const top = isWall(row - 1, col);
-        const bottom = isWall(row + 1, col);
-        const left = isWall(row, col - 1);
-        const right = isWall(row, col + 1);
-        const topLeft = isWall(row - 1, col - 1);
-        const topRight = isWall(row - 1, col + 1);
-        const bottomLeft = isWall(row + 1, col - 1);
-        const bottomRight = isWall(row + 1, col + 1);
-
-        // Draw outline segments on sides adjacent to non-wall cells
-        // For each open side, draw a line inset from that edge
-
-        // Top side open
-        if (!top) {
-          const x1 = left ? x : x + INSET;
-          const x2 = right ? x + CELL : x + CELL - INSET;
-          ctx.beginPath();
-          ctx.moveTo(x1, y + INSET);
-          ctx.lineTo(x2, y + INSET);
-          ctx.stroke();
-        }
-
-        // Bottom side open
-        if (!bottom) {
-          const x1 = left ? x : x + INSET;
-          const x2 = right ? x + CELL : x + CELL - INSET;
-          ctx.beginPath();
-          ctx.moveTo(x1, y + CELL - INSET);
-          ctx.lineTo(x2, y + CELL - INSET);
-          ctx.stroke();
-        }
-
-        // Left side open
-        if (!left) {
-          const y1 = top ? y : y + INSET;
-          const y2 = bottom ? y + CELL : y + CELL - INSET;
-          ctx.beginPath();
-          ctx.moveTo(x + INSET, y1);
-          ctx.lineTo(x + INSET, y2);
-          ctx.stroke();
-        }
-
-        // Right side open
-        if (!right) {
-          const y1 = top ? y : y + INSET;
-          const y2 = bottom ? y + CELL : y + CELL - INSET;
-          ctx.beginPath();
-          ctx.moveTo(x + CELL - INSET, y1);
-          ctx.lineTo(x + CELL - INSET, y2);
-          ctx.stroke();
-        }
-
-        // Inner corners: when this wall has two adjacent walls forming an L,
-        // but the diagonal is NOT a wall, draw an arc in the inner corner
-        if (top && right && !topRight) {
-          ctx.beginPath();
-          ctx.arc(x + CELL - INSET, y + INSET, R, Math.PI, 1.5 * Math.PI);
-          ctx.stroke();
-        }
-        if (top && left && !topLeft) {
-          ctx.beginPath();
-          ctx.arc(x + INSET, y + INSET, R, 1.5 * Math.PI, 2 * Math.PI);
-          ctx.stroke();
-        }
-        if (bottom && right && !bottomRight) {
-          ctx.beginPath();
-          ctx.arc(x + CELL - INSET, y + CELL - INSET, R, 0.5 * Math.PI, Math.PI);
-          ctx.stroke();
-        }
-        if (bottom && left && !bottomLeft) {
-          ctx.beginPath();
-          ctx.arc(x + INSET, y + CELL - INSET, R, 0, 0.5 * Math.PI);
-          ctx.stroke();
-        }
-
-        // Outer corners: when exactly two adjacent sides are open, draw rounded corner
-        if (!top && !right && left && bottom) {
-          // Open top-right corner
-          ctx.beginPath();
-          ctx.arc(x + CELL - INSET, y + INSET, R, -0.5 * Math.PI, 0);
-          ctx.stroke();
-        }
-        if (!top && !left && right && bottom) {
-          // Open top-left corner
-          ctx.beginPath();
-          ctx.arc(x + INSET, y + INSET, R, Math.PI, 1.5 * Math.PI);
-          ctx.stroke();
-        }
-        if (!bottom && !right && left && top) {
-          // Open bottom-right corner
-          ctx.beginPath();
-          ctx.arc(x + CELL - INSET, y + CELL - INSET, R, 0, 0.5 * Math.PI);
-          ctx.stroke();
-        }
-        if (!bottom && !left && right && top) {
-          // Open bottom-left corner
-          ctx.beginPath();
-          ctx.arc(x + INSET, y + CELL - INSET, R, 0.5 * Math.PI, Math.PI);
-          ctx.stroke();
-        }
-
-        // Endcap: isolated end of a wall stub (only one neighbor is wall)
-        if (!top && !left && !right && bottom) {
-          // Cap on top
-          ctx.beginPath();
-          ctx.arc(x + HALF, y + INSET, HALF - INSET, Math.PI, 0);
-          ctx.stroke();
-        }
-        if (top && !left && !right && !bottom) {
-          // Cap on bottom
-          ctx.beginPath();
-          ctx.arc(x + HALF, y + CELL - INSET, HALF - INSET, 0, Math.PI);
-          ctx.stroke();
-        }
-        if (!top && !left && right && !bottom) {
-          // Cap on left
-          ctx.beginPath();
-          ctx.arc(x + INSET, y + HALF, HALF - INSET, 0.5 * Math.PI, 1.5 * Math.PI);
-          ctx.stroke();
-        }
-        if (!top && left && !right && !bottom) {
-          // Cap on right
-          ctx.beginPath();
-          ctx.arc(x + CELL - INSET, y + HALF, HALF - INSET, 1.5 * Math.PI, 0.5 * Math.PI);
-          ctx.stroke();
-        }
-
-        // Fully isolated wall (no neighbors)
-        if (!top && !bottom && !left && !right) {
-          ctx.beginPath();
-          ctx.arc(x + HALF, y + HALF, HALF - INSET, 0, 2 * Math.PI);
-          ctx.stroke();
-        }
+  /** True if any of the four tiles meeting at a grid corner is open corridor. */
+  _cornerOpen(row, col) {
+    for (const r of [row - 1, row]) {
+      for (const c of [col - 1, col]) {
+        if (isCorridor(r, c)) return true;
       }
     }
-
-    this._wallCanvas = offscreen;
+    return false;
   }
 
-  draw(ctx, timestamp) {
-    // Render walls (cached)
-    if (!this._wallCanvas) {
-      this._renderWalls();
-    }
-    ctx.drawImage(this._wallCanvas, 0, 0);
+  /**
+   * The arcade draws thin lines through the middle of wall tiles, with quarter-circle
+   * turns. For each wall tile, which of its corners touch a corridor decides the shape.
+   */
+  _buildWallPath() {
+    const path = new Path2D();
+    const HALF = CELL / 2;
 
-    // Render dots and power pellets
-    for (const key of this.dots) {
-      const [row, col] = key.split(",").map(Number);
-      const tile = MAZE_DATA[row][col];
-      const x = col * CELL + CELL / 2;
-      const y = row * CELL + MAZE_OFFSET_Y + CELL / 2;
+    for (let row = 0; row < MAZE_ROWS; row++) {
+      for (let col = 0; col < MAZE_COLS; col++) {
+        if (!isWall(row, col) || isHouse(row, col)) continue;
+        const x = col * CELL;
+        const y = row * CELL;
+        const tl = this._cornerOpen(row, col);
+        const tr = this._cornerOpen(row, col + 1);
+        const bl = this._cornerOpen(row + 1, col);
+        const br = this._cornerOpen(row + 1, col + 1);
 
-      if (tile === 2) {
-        // Small dot
-        ctx.fillStyle = COLORS.DOT;
-        ctx.beginPath();
-        ctx.arc(x, y, 2, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (tile === 3) {
-        // Power pellet — blink at ~500ms interval
-        const visible = Math.floor(timestamp / 250) % 2 === 0;
-        if (visible) {
-          ctx.fillStyle = COLORS.POWER_PELLET;
-          ctx.beginPath();
-          ctx.arc(x, y, 8, 0, Math.PI * 2);
-          ctx.fill();
+        // A corner that differs from both its neighbours gets an arc around it
+        const arc = (cx, cy, quarter) => {
+          const start = (quarter * Math.PI) / 2;
+          path.moveTo(cx + HALF * Math.cos(start), cy + HALF * Math.sin(start));
+          path.arc(cx, cy, HALF, start, start + Math.PI / 2);
+        };
+        if (tl !== tr && tl !== bl) arc(x, y, 0);
+        if (tr !== tl && tr !== br) arc(x + CELL, y, 1);
+        if (br !== tr && br !== bl) arc(x + CELL, y + CELL, 2);
+        if (bl !== tl && bl !== br) arc(x, y + CELL, 3);
+
+        if (tl === tr && bl === br && tl !== bl) {
+          path.moveTo(x, y + HALF);
+          path.lineTo(x + CELL, y + HALF);
+        } else if (tl === bl && tr === br && tl !== tr) {
+          path.moveTo(x + HALF, y);
+          path.lineTo(x + HALF, y + CELL);
         }
       }
     }
 
-    // Ghost house gate
-    for (let row = 0; row < MAZE_ROWS; row++) {
-      for (let col = 0; col < MAZE_COLS; col++) {
-        if (MAZE_DATA[row][col] === 5) {
-          const gx = col * CELL;
-          const gy = row * CELL + MAZE_OFFSET_Y;
-          ctx.fillStyle = "#FFB8FF";
-          ctx.fillRect(gx, gy + CELL * 0.4, CELL, CELL * 0.2);
-        }
+    // Second, outer line around the edge of the maze: upper then lower half
+    const e = PX / 2;
+    const right = MAZE_COLS * CELL;
+    const bottom = MAZE_ROWS * CELL;
+    const at = (tiles, inset) => tiles * CELL + inset * e;
+    const outline = (points) => {
+      path.moveTo(...points[0]);
+      for (let i = 1; i < points.length - 1; i++) path.arcTo(...points[i], ...points[i + 1], HALF);
+      path.lineTo(...points[points.length - 1]);
+    };
+    outline([
+      [0, at(13, 1)], [at(5, 1), at(13, 1)], [at(5, 1), at(10, -1)], [e, at(10, -1)], [e, e],
+      [right - e, e], [right - e, at(10, -1)], [at(23, -1), at(10, -1)], [at(23, -1), at(13, 1)], [right, at(13, 1)],
+    ]);
+    outline([
+      [0, at(16, -1)], [at(5, 1), at(16, -1)], [at(5, 1), at(19, 1)], [e, at(19, 1)], [e, bottom - e],
+      [right - e, bottom - e], [right - e, at(19, 1)], [at(23, -1), at(19, 1)], [at(23, -1), at(16, -1)], [right, at(16, -1)],
+    ]);
+
+    // Ghost house: square-cornered double line with a gap for the door
+    const { top, left } = HOUSE;
+    const houseRight = HOUSE.right + 1;
+    const houseBottom = HOUSE.bottom + 1;
+    path.moveTo(at(13, -1), at(top + 1, -1));
+    path.lineTo(at(left + 1, -1), at(top + 1, -1));
+    path.lineTo(at(left + 1, -1), at(houseBottom - 1, 1));
+    path.lineTo(at(houseRight - 1, 1), at(houseBottom - 1, 1));
+    path.lineTo(at(houseRight - 1, 1), at(top + 1, -1));
+    path.lineTo(at(15, 1), at(top + 1, -1));
+    path.lineTo(at(15, 1), top * CELL + HALF);
+    path.lineTo(houseRight * CELL - HALF, top * CELL + HALF);
+    path.lineTo(houseRight * CELL - HALF, houseBottom * CELL - HALF);
+    path.lineTo(left * CELL + HALF, houseBottom * CELL - HALF);
+    path.lineTo(left * CELL + HALF, top * CELL + HALF);
+    path.lineTo(at(13, -1), top * CELL + HALF);
+    path.closePath();
+
+    return path;
+  }
+
+  /** `flash` is for the level-complete animation: white walls, no door. */
+  draw(ctx, timestamp, { flash = false, showDoor = true } = {}) {
+    this._wallPath ??= this._buildWallPath();
+    ctx.save();
+    ctx.translate(0, MAZE_OFFSET_Y);
+    ctx.strokeStyle = flash ? COLORS.WALL_FLASH : COLORS.WALL;
+    ctx.lineWidth = PX;
+    ctx.stroke(this._wallPath);
+    if (showDoor) {
+      ctx.fillStyle = COLORS.DOOR;
+      ctx.fillRect(13 * CELL, HOUSE.top * CELL + 5 * PX, 2 * CELL, 2 * PX);
+    }
+    ctx.restore();
+
+    const pelletsLit = Math.floor(timestamp / PELLET_BLINK_MS) % 2 === 0;
+    for (const key of this.dots) {
+      const [row, col] = key.split(",").map(Number);
+      const x = col * CELL + CELL / 2;
+      const y = row * CELL + MAZE_OFFSET_Y + CELL / 2;
+      if (MAZE_DATA[row][col] === 2) {
+        ctx.fillStyle = COLORS.DOT;
+        ctx.fillRect(x - PX, y - PX, PX * 2, PX * 2);
+      } else if (pelletsLit) {
+        drawPellet(ctx, x, y);
       }
     }
   }

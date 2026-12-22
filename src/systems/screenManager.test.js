@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ScreenManager } from './screenManager.js';
+import { drawText } from './text.js';
+
+vi.mock('./text.js', () => ({ drawText: vi.fn() }));
+
+const drawnText = () => drawText.mock.calls.map((c) => c[1]);
 
 describe('ScreenManager', () => {
   let sm;
@@ -7,13 +12,8 @@ describe('ScreenManager', () => {
 
   beforeEach(() => {
     sm = new ScreenManager();
-    ctx = {
-      fillStyle: '',
-      font: '',
-      textAlign: '',
-      textBaseline: '',
-      fillText: vi.fn(),
-    };
+    ctx = {};
+    drawText.mockClear();
   });
 
   it('starts with timer at 0', () => {
@@ -46,37 +46,22 @@ describe('ScreenManager', () => {
     expect(sm.timer).toBe(0);
   });
 
+  it('a new game waits for the opening tune', () => {
+    sm.updateTimer(2.1);
+    expect(sm.isReadyComplete(true)).toBe(false);
+    sm.updateTimer(2.3);
+    expect(sm.isReadyComplete(true)).toBe(true);
+  });
+
   it('drawReady renders READY! text', () => {
     sm.drawReady(ctx);
-    expect(ctx.fillText).toHaveBeenCalledWith('READY!', expect.any(Number), expect.any(Number));
+    expect(drawnText()).toEqual(['READY!']);
   });
 
-  it('drawGameOver renders GAME OVER text', () => {
+  it('drawGameOver shows GAME OVER, then a restart prompt after 3s', () => {
     sm.drawGameOver(ctx);
-    expect(ctx.fillText).toHaveBeenCalledWith('GAME OVER', expect.any(Number), expect.any(Number));
-  });
-
-  it('drawGameOver shows PRESS ANY KEY after 3s', () => {
     sm.updateTimer(3.5);
     sm.drawGameOver(ctx);
-    const calls = ctx.fillText.mock.calls.map(c => c[0]);
-    expect(calls).toContain('GAME OVER');
-    expect(calls).toContain('PRESS ANY KEY');
-  });
-
-  it('drawGameOver does not show PRESS ANY KEY before 3s', () => {
-    sm.updateTimer(1);
-    sm.drawGameOver(ctx);
-    const calls = ctx.fillText.mock.calls.map(c => c[0]);
-    expect(calls).toContain('GAME OVER');
-    expect(calls).not.toContain('PRESS ANY KEY');
-  });
-
-  it('drawWin renders YOU WIN! with score', () => {
-    sm.drawWin(ctx, 12345);
-    const calls = ctx.fillText.mock.calls.map(c => c[0]);
-    expect(calls).toContain('YOU WIN!');
-    expect(calls).toContain('SCORE: 12345');
-    expect(calls).toContain('PRESS ANY KEY');
+    expect(drawnText()).toEqual(['GAME  OVER', 'PRESS ANY KEY']);
   });
 });

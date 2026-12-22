@@ -1,6 +1,10 @@
-import { CELL, CANVAS_WIDTH, MAZE_OFFSET_Y, COLORS } from '../constants.js';
+import { COLORS } from '../constants.js';
+import { drawText } from './text.js';
+
+const MESSAGE_ROW = 20; // canvas tile row just below the ghost house
 
 const READY_DURATION = 2; // seconds
+const INTRO_DURATION = 4.3; // new game: wait for the opening tune
 const GAME_OVER_HOLD = 3; // seconds before showing prompt
 
 export class ScreenManager {
@@ -16,58 +20,27 @@ export class ScreenManager {
     this.timer += dt;
   }
 
-  isReadyComplete() {
-    return this.timer >= READY_DURATION;
+  isReadyComplete(withIntro = false) {
+    return this.timer >= (withIntro ? INTRO_DURATION : READY_DURATION);
   }
 
   isGameOverPromptVisible() {
     return this.timer >= GAME_OVER_HOLD;
   }
 
+  drawStart(ctx) {
+    drawText(ctx, 'PRESS ANY KEY', 7.5, MESSAGE_ROW, COLORS.READY);
+  }
+
   drawReady(ctx) {
-    this._drawCenterText(ctx, 'READY!', COLORS.READY);
+    drawText(ctx, 'READY!', 11, MESSAGE_ROW, COLORS.READY);
   }
 
   drawGameOver(ctx) {
-    this._drawCenterText(ctx, 'GAME OVER', '#FF0000');
-    if (this.timer >= GAME_OVER_HOLD) {
-      this._drawSubText(ctx, 'PRESS ANY KEY', COLORS.TEXT);
+    if (this.isGameOverPromptVisible()) {
+      drawText(ctx, 'PRESS ANY KEY', 7.5, MESSAGE_ROW, COLORS.READY);
+    } else {
+      drawText(ctx, 'GAME  OVER', 9, MESSAGE_ROW, '#FF0000');
     }
-  }
-
-  drawWin(ctx, finalScore) {
-    this._drawCenterText(ctx, 'YOU WIN!', COLORS.READY);
-    this._drawSubText(ctx, `SCORE: ${finalScore}`, COLORS.TEXT);
-    this._drawSubText2(ctx, 'PRESS ANY KEY', COLORS.TEXT);
-  }
-
-  _drawCenterText(ctx, text, color) {
-    ctx.fillStyle = color;
-    ctx.font = `${CELL}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const cx = CANVAS_WIDTH / 2;
-    const cy = 17.5 * CELL + MAZE_OFFSET_Y;
-    ctx.fillText(text, cx, cy);
-  }
-
-  _drawSubText(ctx, text, color) {
-    ctx.fillStyle = color;
-    ctx.font = `${CELL * 0.7}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const cx = CANVAS_WIDTH / 2;
-    const cy = 19.5 * CELL + MAZE_OFFSET_Y;
-    ctx.fillText(text, cx, cy);
-  }
-
-  _drawSubText2(ctx, text, color) {
-    ctx.fillStyle = color;
-    ctx.font = `${CELL * 0.7}px monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const cx = CANVAS_WIDTH / 2;
-    const cy = 21 * CELL + MAZE_OFFSET_Y;
-    ctx.fillText(text, cx, cy);
   }
 }

@@ -21,6 +21,7 @@ function saveHighScore(score) {
 }
 
 export const gameState = {
+  level: 1,
   score: 0,
   highScore: loadHighScore(),
   lives: STARTING_LIVES,
@@ -54,7 +55,18 @@ export const gameState = {
     return this.lives <= 0;
   },
 
+  /** Refill the maze for the next level, keeping score and lives. */
+  nextLevel() {
+    this.level++;
+    this.dotsRemaining = 244;
+    this.powerPelletActive = false;
+    this.ghostEatCombo = 0;
+    this.won = false;
+    this.currentState = STATE.READY;
+  },
+
   reset() {
+    this.level = 1;
     this.score = 0;
     const stored = loadHighScore();
     this.highScore = Math.max(this.highScore, stored);

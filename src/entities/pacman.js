@@ -1,39 +1,25 @@
-import { CELL, MAZE_COLS, MAZE_ROWS, MAZE_OFFSET_Y, COLORS, PACMAN_START, BASE_SPEED, DIR } from "../constants.js";
+import { CELL, MAZE_COLS, MAZE_ROWS, MAZE_OFFSET_Y, PACMAN_START, MAX_SPEED, TUNNEL_ROW, DIR } from "../constants.js";
 import { MAZE_DATA } from "../maze.js";
+import { getLevel } from "../levels.js";
+import { gameState } from "../systems/gameState.js";
+import { drawPacman, drawPacmanDeath, DEATH_FRAMES } from "../sprites.js";
 
-const MOUTH_FRAMES = [0, 30, 70]; // degrees
-const MOUTH_FRAME_DURATION = 1 / 8; // 125ms per frame (8fps)
-const COLLISION_RADIUS = 0.4; // fraction of CELL
-const TUNNEL_SPEED_FACTOR = 0.6;
-const TUNNEL_ROW = 14;
+const MOUTH_CYCLE = [0, 1, 2, 1]; // closed, half, open, half
+const MOUTH_FRAME_DURATION = 2 / 60;
+const DEATH_DURATION = 1.5; // seconds, matches the death sound
 
 function isPassable(row, col) {
   if (row < 0 || row >= MAZE_ROWS) return false;
-  if (col < 0 || col >= MAZE_COLS) return true; // tunnel exits are passable
+  if (col < 0 || col >= MAZE_COLS) return row === TUNNEL_ROW;
   const t = MAZE_DATA[row][col];
   return t === 0 || t === 2 || t === 3 || t === 6;
 }
 
-function tileCenter(col, row) {
-  return { x: col * CELL + CELL / 2, y: row * CELL + CELL / 2 };
-}
-
-const DEATH_DURATION = 1.5; // seconds
+const centerOf = (tile) => tile * CELL + CELL / 2;
 
 export class Pacman {
   constructor() {
-    const start = tileCenter(PACMAN_START.col, PACMAN_START.row);
-    this.x = start.x;
-    this.y = start.y;
-    this.dir = DIR.NONE;
-    this.nextDir = DIR.NONE;
-    this.speed = BASE_SPEED;
-    this.mouthAngle = 30;
-    this.mouthDir = 1;
-    this.animTimer = 0;
-    this.animFrame = 1; // start at frame 1 (30°)
-    this._dying = false;
-    this.deathTimer = 0;
+    this.resetPosition();
   }
 
   setDirection(dir) {
@@ -56,17 +42,15 @@ export class Pacman {
   }
 
   resetPosition() {
-    const start = tileCenter(PACMAN_START.col, PACMAN_START.row);
-    this.x = start.x;
-    this.y = start.y;
+    this.x = centerOf(PACMAN_START.col);
+    this.y = centerOf(PACMAN_START.row);
     this.dir = DIR.NONE;
     this.nextDir = DIR.NONE;
+    this.facing = DIR.LEFT; // last direction moved; kept while stopped at a wall
+    this.eatPause = 0; // seconds left standing still after eating a dot
+    this.animTimer = 0;
     this._dying = false;
     this.deathTimer = 0;
-    this.mouthAngle = 30;
-    this.animFrame = 1;
-    this.mouthDir = 1;
-    this.animTimer = 0;
   }
 
   getTile() {
@@ -82,124 +66,60 @@ export class Pacman {
       return;
     }
 
-    // Update speed based on tunnel
-    const tile = this.getTile();
-    this.speed = tile.row === TUNNEL_ROW && (tile.col <= 5 || tile.col >= 22)
-      ? BASE_SPEED * TUNNEL_SPEED_FACTOR
-      : BASE_SPEED;
+    const paused = Math.min(this.eatPause, dt);
+    this.eatPause -= paused;
+    dt -= paused;
 
-    // Try to turn
     if (this.nextDir !== DIR.NONE) {
-      const centerX = Math.round(this.x / CELL - 0.5) * CELL + CELL / 2;
-      const centerY = Math.round(this.y / CELL - 0.5) * CELL + CELL / 2;
-      const nextCol = Math.floor(centerX / CELL) + this.nextDir.x;
-      const nextRow = Math.floor(centerY / CELL) + this.nextDir.y;
-      if (isPassable(nextRow, nextCol)) {
-        // Snap to center of current tile on the axis perpendicular to new direction
-        if (this.nextDir.x !== 0) {
-          this.y = centerY;
-        } else {
-          this.x = centerX;
-        }
+      const { row, col } = this.getTile();
+      if (isPassable(row + this.nextDir.y, col + this.nextDir.x)) {
         this.dir = this.nextDir;
         this.nextDir = DIR.NONE;
       }
     }
+    if (this.dir === DIR.NONE) return;
 
-    // Move
-    if (this.dir !== DIR.NONE) {
-      this.x += this.dir.x * this.speed * dt;
-      this.y += this.dir.y * this.speed * dt;
+    this.facing = this.dir;
+    this.animTimer += dt;
+    const level = getLevel(gameState.level);
+    const speed = gameState.powerPelletActive ? level.pacmanFright : level.pacman;
+    this._move(speed * MAX_SPEED * dt);
+  }
 
-      // Wall collision — check leading edge
-      const radius = COLLISION_RADIUS * CELL;
-      const leadX = this.x + this.dir.x * radius;
-      const leadY = this.y + this.dir.y * radius;
-      const leadCol = Math.floor(leadX / CELL);
-      const leadRow = Math.floor(leadY / CELL);
+  _move(step) {
+    const { row, col } = this.getTile();
+    const centerX = centerOf(col);
+    const centerY = centerOf(row);
+    const wallAhead = !isPassable(row + this.dir.y, col + this.dir.x);
 
-      if (!isPassable(leadRow, leadCol)) {
-        // Snap back to tile center
-        const snapCol = Math.floor(this.x / CELL);
-        const snapRow = Math.floor(this.y / CELL);
-        const snap = tileCenter(snapCol, snapRow);
-        this.x = snap.x;
-        this.y = snap.y;
-        this.dir = DIR.NONE;
-      }
+    this.x += this.dir.x * step;
+    this.y += this.dir.y * step;
+
+    // Cutting corners: slide diagonally onto the new corridor's centre line, which
+    // is what lets Pac-Man out-turn the ghosts
+    if (this.dir.x !== 0) this.y += Math.max(-step, Math.min(step, centerY - this.y));
+    else this.x += Math.max(-step, Math.min(step, centerX - this.x));
+
+    const pastCenter = (this.x - centerX) * this.dir.x + (this.y - centerY) * this.dir.y;
+    if (wallAhead && pastCenter >= 0) {
+      this.x = centerX;
+      this.y = centerY;
+      this.dir = DIR.NONE;
     }
 
-    // Tunnel wrap
-    if (this.x < 0) {
-      this.x = MAZE_COLS * CELL;
-    } else if (this.x > MAZE_COLS * CELL) {
-      this.x = 0;
-    }
-
-    // Mouth animation
-    if (this.dir !== DIR.NONE) {
-      this.animTimer += dt;
-      if (this.animTimer >= MOUTH_FRAME_DURATION) {
-        this.animTimer -= MOUTH_FRAME_DURATION;
-        this.animFrame += this.mouthDir;
-        if (this.animFrame >= MOUTH_FRAMES.length - 1) {
-          this.animFrame = MOUTH_FRAMES.length - 1;
-          this.mouthDir = -1;
-        } else if (this.animFrame <= 0) {
-          this.animFrame = 0;
-          this.mouthDir = 1;
-        }
-        this.mouthAngle = MOUTH_FRAMES[this.animFrame];
-      }
-    } else {
-      this.mouthAngle = 30;
-      this.animFrame = 1;
-      this.mouthDir = 1;
-      this.animTimer = 0;
-    }
+    // Tunnel wrap, one tile beyond each edge so he slides fully out of view
+    if (this.x < -CELL) this.x += (MAZE_COLS + 2) * CELL;
+    else if (this.x > (MAZE_COLS + 1) * CELL) this.x -= (MAZE_COLS + 2) * CELL;
   }
 
   draw(ctx) {
+    const y = this.y + MAZE_OFFSET_Y;
     if (this._dying) {
-      this._drawDeath(ctx);
+      const frame = Math.floor((this.deathTimer / DEATH_DURATION) * (DEATH_FRAMES + 1));
+      if (frame < DEATH_FRAMES) drawPacmanDeath(ctx, this.x, y, frame);
       return;
     }
-
-    const radius = CELL * 0.45;
-    const halfMouth = (this.mouthAngle * Math.PI) / 180;
-
-    // Determine rotation based on direction
-    let rotation = 0;
-    if (this.dir === DIR.DOWN) rotation = Math.PI / 2;
-    else if (this.dir === DIR.LEFT) rotation = Math.PI;
-    else if (this.dir === DIR.UP) rotation = (3 * Math.PI) / 2;
-
-    const cx = this.x;
-    const cy = this.y + MAZE_OFFSET_Y;
-
-    ctx.fillStyle = COLORS.PACMAN;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, rotation + halfMouth, rotation + 2 * Math.PI - halfMouth);
-    ctx.lineTo(cx + Math.cos(rotation) * (halfMouth > 0 ? 0 : radius), cy + Math.sin(rotation) * (halfMouth > 0 ? 0 : radius));
-    ctx.lineTo(cx, cy);
-    ctx.fill();
-  }
-
-  _drawDeath(ctx) {
-    const progress = Math.min(this.deathTimer / DEATH_DURATION, 1);
-    if (progress >= 1) return; // fully disappeared
-
-    const radius = CELL * 0.45 * (1 - progress);
-    const rotation = progress * Math.PI * 2 * 2; // spin 2 full rotations
-    const halfMouth = progress * Math.PI; // mouth opens to full circle
-
-    const cx = this.x;
-    const cy = this.y + MAZE_OFFSET_Y;
-
-    ctx.fillStyle = COLORS.PACMAN;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, rotation + halfMouth, rotation + 2 * Math.PI - halfMouth);
-    ctx.lineTo(cx, cy);
-    ctx.fill();
+    const step = Math.floor(this.animTimer / MOUTH_FRAME_DURATION) % MOUTH_CYCLE.length;
+    drawPacman(ctx, this.x, y, this.facing, MOUTH_CYCLE[step]);
   }
 }

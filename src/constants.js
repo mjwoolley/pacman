@@ -5,6 +5,7 @@ export const CELL = TILE_SIZE * SCALE; // 24px per cell
 
 export const MAZE_COLS = 28;
 export const MAZE_ROWS = 31;
+export const TUNNEL_ROW = 14;
 
 // Canvas dimensions (includes HUD space: 3 rows top, 2 rows bottom)
 export const CANVAS_COLS = 28;
@@ -16,14 +17,16 @@ export const CANVAS_HEIGHT = CANVAS_ROWS * CELL;
 export const MAZE_OFFSET_Y = 3 * CELL;
 
 // Pac-Man starting position (tile coordinates)
-export const PACMAN_START = { col: 14, row: 23 };
+// The arcade starts him straddling columns 13 and 14, hence the half tile.
+export const PACMAN_START = { col: 13.5, row: 23 };
 
-// Ghost house position
-export const GHOST_HOUSE = { col: 14, row: 14 };
+// Centre line of the ghost house door (x), in canvas units
+export const DOOR_X = 14 * CELL;
 
-// Speeds (pixels per second at scale)
-export const BASE_SPEED = CELL * 9.375; // ~80% of max in original
-export const GHOST_SPEED_FACTOR = 0.25; // reduces ghost speed to 25% of base for playability
+// 100% speed on the arcade hardware: 75.75 px/s on 8px tiles.
+// Per-level percentages live in levels.js.
+export const MAX_SPEED = (75.75 / TILE_SIZE) * CELL; // canvas units per second
+export const PX = SCALE; // one arcade pixel, in canvas units
 
 // Scoring
 export const SCORE = {
@@ -54,17 +57,17 @@ export const GHOSTS = {
 
 // Colors
 export const COLORS = {
-  WALL: '#2121DE',
-  DOT: '#FFCCAA',
-  POWER_PELLET: '#FFCCAA',
+  WALL: '#2121FF',
+  WALL_FLASH: '#DEDEFF',
+  DOOR: '#FFB8FF',
+  DOT: '#FFB897',
+  POWER_PELLET: '#FFB897',
   BACKGROUND: '#000000',
   PACMAN: '#FFFF00',
   BLINKY: '#FF0000',
   PINKY: '#FFB8FF',
   INKY: '#00FFFF',
   CLYDE: '#FFB852',
-  FRIGHTENED: '#2121DE',
-  FRIGHTENED_FLASH: '#FFFFFF',
   TEXT: '#FFFFFF',
   READY: '#FFFF00',
 };
@@ -94,19 +97,3 @@ export const GHOST_MODE = {
   FRIGHTENED: 'frightened',
   EATEN: 'eaten',
 };
-
-// Frightened mode duration (ms)
-export const FRIGHTENED_DURATION = 6000;
-export const FRIGHTENED_FLASH_START = 4000; // Start flashing at this point
-
-// Chase/Scatter timing (ms) — simplified single-level pattern
-export const MODE_TIMING = [
-  { mode: 'scatter', duration: 7000 },
-  { mode: 'chase', duration: 20000 },
-  { mode: 'scatter', duration: 7000 },
-  { mode: 'chase', duration: 20000 },
-  { mode: 'scatter', duration: 5000 },
-  { mode: 'chase', duration: 20000 },
-  { mode: 'scatter', duration: 5000 },
-  { mode: 'chase', duration: Infinity }, // Permanent chase
-];

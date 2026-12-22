@@ -1,290 +1,117 @@
+import {
+  EFFECTS, SAMPLE_RATE, deathTicks, effectTicks, introVoices, loopTicks, render,
+} from './wsg.js';
+
+const MASTER_VOLUME = 0.6;
+
+const LOOPS = new Set(['siren1', 'siren2', 'siren3', 'siren4', 'siren5', 'frightened', 'eyes']);
+
+function renderSound(name) {
+  if (name === 'intro') return render(introVoices());
+  if (name === 'death') return render([deathTicks()]);
+  if (LOOPS.has(name)) return render([loopTicks(EFFECTS[name])], { loop: true });
+  return render([effectTicks(EFFECTS[name])]);
+}
+
+/** The siren climbs through five pitches as the maze empties. */
+export function sirenFor(dotsEaten) {
+  if (dotsEaten >= 228) return 'siren5';
+  if (dotsEaten >= 212) return 'siren4';
+  if (dotsEaten >= 180) return 'siren3';
+  if (dotsEaten >= 116) return 'siren2';
+  return 'siren1';
+}
+
 export class SoundManager {
   constructor() {
     this._ctx = null;
     this._masterGain = null;
+    this._buffers = new Map();
     this._chompToggle = false;
-    this._sirenInterval = null;
-    this._frightenedInterval = null;
-    this._activeOscillators = [];
-    this._pendingIntro = false;
-    this._pendingIntroResolve = null;
+    // Like the arcade, each voice plays one sound at a time: a new one cuts off the old
+    this._voices = { music: null, ambience: null, effect: null };
+    this._ambienceName = null;
   }
 
+  /** Must be called from a user gesture; browsers block audio until then. */
   init() {
     try {
-      if (this._ctx) {
-        if (this._ctx.state === "suspended") {
-          this._ctx.resume();
-        }
-        return;
+      if (!this._ctx) {
+        this._ctx = new AudioContext();
+        this._masterGain = this._ctx.createGain();
+        this._masterGain.gain.value = MASTER_VOLUME;
+        this._masterGain.connect(this._ctx.destination);
       }
-      this._ctx = new AudioContext();
-      this._masterGain = this._ctx.createGain();
-      this._masterGain.gain.value = 0.3;
-      this._masterGain.connect(this._ctx.destination);
-      if (this._ctx.state === "suspended") {
-        this._ctx.resume();
-      }
-      if (this._pendingIntro) {
-        this._pendingIntro = false;
-        const p = this._doPlayIntro();
-        if (this._pendingIntroResolve) {
-          p.then(this._pendingIntroResolve);
-          this._pendingIntroResolve = null;
-        }
-      }
+      this.resume();
     } catch {
-      // AudioContext not available
+      // AudioContext not available — play silently
     }
   }
 
-  _createOsc(type, freq, gainValue = 0.3) {
-    if (!this._ctx) return null;
-    try {
-      const osc = this._ctx.createOscillator();
-      const gain = this._ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, this._ctx.currentTime);
-      gain.gain.setValueAtTime(gainValue, this._ctx.currentTime);
-      osc.connect(gain);
-      gain.connect(this._masterGain);
-      this._activeOscillators.push(osc);
-      osc.onended = () => {
-        const idx = this._activeOscillators.indexOf(osc);
-        if (idx !== -1) this._activeOscillators.splice(idx, 1);
-      };
-      return { osc, gain };
-    } catch {
-      return null;
-    }
+  suspend() {
+    this._ctx?.suspend();
   }
 
-  playIntro() {
-    if (!this._ctx) {
-      this._pendingIntro = true;
-      return new Promise((resolve) => {
-        this._pendingIntroResolve = resolve;
-      });
-    }
-    return this._doPlayIntro();
+  resume() {
+    if (this._ctx?.state === 'suspended') this._ctx.resume();
   }
 
-  _doPlayIntro() {
-    try {
-      const now = this._ctx.currentTime;
-      // Descending then ascending tones over ~4 seconds
-      const notes = [
-        523.25, 493.88, 440, 392, 349.23, 329.63, 293.66, 261.63,
-        293.66, 329.63, 349.23, 392, 440, 493.88, 523.25, 587.33,
-      ];
-      const noteDuration = 0.22;
-      const gap = 0.03;
-
-      for (let i = 0; i < notes.length; i++) {
-        const result = this._createOsc("square", notes[i], 0.2);
-        if (!result) continue;
-        const { osc, gain } = result;
-        const start = now + i * (noteDuration + gap);
-        gain.gain.setValueAtTime(0.2, start);
-        gain.gain.linearRampToValueAtTime(0, start + noteDuration);
-        osc.start(start);
-        osc.stop(start + noteDuration);
-      }
-
-      const totalDuration = notes.length * (noteDuration + gap);
-      return new Promise((resolve) =>
-        setTimeout(resolve, totalDuration * 1000)
-      );
-    } catch {
-      return Promise.resolve();
+  _getBuffer(name) {
+    if (!this._buffers.has(name)) {
+      const samples = renderSound(name);
+      const buffer = this._ctx.createBuffer(1, samples.length, SAMPLE_RATE);
+      buffer.getChannelData(0).set(samples);
+      this._buffers.set(name, buffer);
     }
+    return this._buffers.get(name);
   }
 
+  _play(voice, name) {
+    if (!this._ctx) return;
+    this._stop(voice);
+    const source = this._ctx.createBufferSource();
+    source.buffer = this._getBuffer(name);
+    source.loop = LOOPS.has(name);
+    source.connect(this._masterGain);
+    source.onended = () => {
+      if (this._voices[voice]?.source === source) this._voices[voice] = null;
+    };
+    source.start();
+    this._voices[voice] = { name, source };
+  }
+
+  _stop(voice) {
+    const playing = this._voices[voice];
+    this._voices[voice] = null;
+    playing?.source.stop();
+  }
+
+  playIntro() { this._play('music', 'intro'); }
+  playExtraLife() { this._play('music', 'extraLife'); }
+  playEatGhost() { this._play('effect', 'eatGhost'); }
+  playFruit() { this._play('effect', 'fruit'); }
+  playDeath() { this._play('effect', 'death'); }
+
+  /** Dots alternate between the falling "wa" and the rising "ka". */
   playChomp() {
-    if (!this._ctx) return;
-    try {
-      const freq = this._chompToggle ? 480 : 600;
-      this._chompToggle = !this._chompToggle;
-      const result = this._createOsc("square", freq, 0.15);
-      if (!result) return;
-      const { osc, gain } = result;
-      const now = this._ctx.currentTime;
-      gain.gain.setValueAtTime(0.15, now);
-      gain.gain.linearRampToValueAtTime(0, now + 0.08);
-      osc.start(now);
-      osc.stop(now + 0.08);
-    } catch {
-      // ignore
-    }
+    const name = this._chompToggle ? 'chompB' : 'chompA';
+    this._chompToggle = !this._chompToggle;
+    if (this._voices.effect?.name === 'fruit') return; // fruit has priority
+    this._play('effect', name);
   }
 
-  startSiren() {
-    if (!this._ctx) return;
-    this.stopSiren();
-    try {
-      let freqLow = true;
-      this._sirenInterval = setInterval(() => {
-        try {
-          const freq = freqLow ? 220 : 340;
-          freqLow = !freqLow;
-          const result = this._createOsc("sawtooth", freq, 0.1);
-          if (!result) return;
-          const { osc, gain } = result;
-          const now = this._ctx.currentTime;
-          gain.gain.setValueAtTime(0.1, now);
-          gain.gain.linearRampToValueAtTime(0, now + 0.15);
-          osc.start(now);
-          osc.stop(now + 0.15);
-        } catch {
-          // ignore
-        }
-      }, 200);
-    } catch {
-      // ignore
-    }
-  }
-
-  stopSiren() {
-    if (this._sirenInterval !== null) {
-      clearInterval(this._sirenInterval);
-      this._sirenInterval = null;
-    }
-  }
-
-  startFrightened() {
-    if (!this._ctx) return;
-    this.stopFrightened();
-    try {
-      let toggle = false;
-      this._frightenedInterval = setInterval(() => {
-        try {
-          const freq = toggle ? 500 : 600;
-          toggle = !toggle;
-          const result = this._createOsc("square", freq, 0.1);
-          if (!result) return;
-          const { osc, gain } = result;
-          const now = this._ctx.currentTime;
-          gain.gain.setValueAtTime(0.1, now);
-          gain.gain.linearRampToValueAtTime(0, now + 0.08);
-          osc.start(now);
-          osc.stop(now + 0.08);
-        } catch {
-          // ignore
-        }
-      }, 120);
-    } catch {
-      // ignore
-    }
-  }
-
-  stopFrightened() {
-    if (this._frightenedInterval !== null) {
-      clearInterval(this._frightenedInterval);
-      this._frightenedInterval = null;
-    }
-  }
-
-  playEatGhost() {
-    if (!this._ctx) return;
-    try {
-      const result = this._createOsc("sine", 300, 0.25);
-      if (!result) return;
-      const { osc, gain } = result;
-      const now = this._ctx.currentTime;
-      osc.frequency.linearRampToValueAtTime(900, now + 0.3);
-      gain.gain.setValueAtTime(0.25, now);
-      gain.gain.linearRampToValueAtTime(0, now + 0.3);
-      osc.start(now);
-      osc.stop(now + 0.3);
-    } catch {
-      // ignore
-    }
-  }
-
-  playDeath() {
-    if (!this._ctx) return;
-    try {
-      const now = this._ctx.currentTime;
-      const steps = 12;
-      const stepDuration = 1.5 / steps;
-      let startFreq = 800;
-
-      for (let i = 0; i < steps; i++) {
-        const freq = startFreq * Math.pow(0.92, i);
-        const result = this._createOsc("sawtooth", freq, 0.2);
-        if (!result) continue;
-        const { osc, gain } = result;
-        const start = now + i * stepDuration;
-        gain.gain.setValueAtTime(0.2 * (1 - i / steps), start);
-        gain.gain.linearRampToValueAtTime(0, start + stepDuration);
-        osc.start(start);
-        osc.stop(start + stepDuration);
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  playFruit() {
-    if (!this._ctx) return;
-    try {
-      const now = this._ctx.currentTime;
-      const notes = [523.25, 659.25, 783.99];
-      const dur = 0.05;
-
-      for (let i = 0; i < notes.length; i++) {
-        const result = this._createOsc("square", notes[i], 0.15);
-        if (!result) continue;
-        const { osc, gain } = result;
-        const start = now + i * dur;
-        gain.gain.setValueAtTime(0.15, start);
-        gain.gain.linearRampToValueAtTime(0, start + dur);
-        osc.start(start);
-        osc.stop(start + dur);
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  playExtraLife() {
-    if (!this._ctx) return;
-    try {
-      const now = this._ctx.currentTime;
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      const dur = 0.12;
-      const gap = 0.02;
-
-      for (let i = 0; i < notes.length; i++) {
-        const result = this._createOsc("square", notes[i], 0.2);
-        if (!result) continue;
-        const { osc, gain } = result;
-        const start = now + i * (dur + gap);
-        gain.gain.setValueAtTime(0.2, start);
-        gain.gain.linearRampToValueAtTime(0, start + dur);
-        osc.start(start);
-        osc.stop(start + dur);
-      }
-    } catch {
-      // ignore
-    }
+  /** Set the looping background sound (or null). Cheap to call every frame. */
+  setAmbience(name) {
+    if (name === this._ambienceName) return;
+    this._ambienceName = name;
+    if (name) this._play('ambience', name);
+    else this._stop('ambience');
   }
 
   stopAll() {
-    try {
-      this.stopSiren();
-      this.stopFrightened();
-      for (const osc of this._activeOscillators) {
-        try {
-          osc.stop();
-        } catch {
-          // already stopped
-        }
-      }
-      this._activeOscillators = [];
-    } catch {
-      // ignore
-    }
+    this.setAmbience(null);
+    this._stop('music');
+    this._stop('effect');
   }
 }
 

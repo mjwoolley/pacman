@@ -1,82 +1,37 @@
-import { CELL, CANVAS_WIDTH, MAZE_ROWS, MAZE_OFFSET_Y, COLORS } from '../constants.js';
+import { CELL, COLORS, DIR } from '../constants.js';
+import { getFruit } from '../levels.js';
+import { drawFruit, drawPacman } from '../sprites.js';
 import { gameState } from './gameState.js';
+import { drawText } from './text.js';
 
-const LIFE_RADIUS = CELL * 0.35;
-const LIFE_MOUTH = (30 * Math.PI) / 180;
-const CHERRY_RADIUS = CELL * 0.2;
+const MAX_FRUITS = 7;
+const BLINK_MS = (16 / 60) * 1000;
+const BOTTOM_Y = 35 * CELL; // centre line of the two-tile bottom strip
+
+/** Fruits for the current level and up to six before it, newest last */
+export function recentFruits(level) {
+  const fruits = [];
+  for (let l = Math.max(1, level - MAX_FRUITS + 1); l <= level; l++) fruits.push(getFruit(l));
+  return fruits;
+}
+
+const formatScore = (score) => String(score).padStart(2, '0');
 
 export class HUD {
-  constructor() {
-    this.fruitsCollected = 0;
-  }
+  draw(ctx, timestamp = 0) {
+    // "1UP" blinks to show whose turn it is
+    if (Math.floor(timestamp / BLINK_MS) % 2 === 0) drawText(ctx, '1UP', 3, 0, COLORS.TEXT);
+    drawText(ctx, 'HIGH SCORE', 9, 0, COLORS.TEXT);
+    drawText(ctx, '2UP', 22, 0, COLORS.TEXT);
+    drawText(ctx, formatScore(gameState.score).padStart(7), 0, 1, COLORS.TEXT);
+    drawText(ctx, formatScore(gameState.highScore).padStart(7), 10, 1, COLORS.TEXT);
 
-  collectFruit() {
-    this.fruitsCollected++;
-  }
-
-  reset() {
-    this.fruitsCollected = 0;
-  }
-
-  draw(ctx) {
-    this._drawTopHUD(ctx);
-    this._drawBottomHUD(ctx);
-  }
-
-  _drawTopHUD(ctx) {
-    ctx.font = `${CELL * 0.7}px monospace`;
-
-    // 1UP + score (left)
-    ctx.fillStyle = COLORS.TEXT;
-    ctx.textAlign = 'left';
-    ctx.fillText('1UP', CELL * 3, CELL * 1.2);
-    ctx.fillText(String(gameState.score).padStart(2, ' '), CELL * 1, CELL * 2.2);
-
-    // HIGH SCORE (center)
-    ctx.textAlign = 'center';
-    ctx.fillText('HIGH SCORE', CANVAS_WIDTH / 2, CELL * 1.2);
-    ctx.fillText(String(gameState.highScore).padStart(2, ' '), CANVAS_WIDTH / 2, CELL * 2.2);
-
-    // 2UP (right)
-    ctx.textAlign = 'right';
-    ctx.fillText('2UP', CANVAS_WIDTH - CELL * 3, CELL * 1.2);
-  }
-
-  _drawBottomHUD(ctx) {
-    const bottomY = (MAZE_ROWS + 3 + 1) * CELL + CELL / 2;
-
-    // Life icons (left) — show lives - 1
-    ctx.fillStyle = COLORS.PACMAN;
+    // Spare lives (left) and level fruits (right)
     for (let i = 0; i < gameState.lives - 1; i++) {
-      const lifeX = CELL * 2 + i * CELL * 1.5;
-      const rotation = Math.PI; // face left
-      ctx.beginPath();
-      ctx.arc(lifeX, bottomY, LIFE_RADIUS, rotation + LIFE_MOUTH, rotation + 2 * Math.PI - LIFE_MOUTH);
-      ctx.lineTo(lifeX, bottomY);
-      ctx.fill();
+      drawPacman(ctx, (3 + i * 2) * CELL, BOTTOM_Y, DIR.LEFT, 1);
     }
-
-    // Fruit indicator (right) — show collected fruits as cherry icons
-    for (let i = 0; i < this.fruitsCollected; i++) {
-      const fx = CANVAS_WIDTH - CELL * 2 - i * CELL * 1.5;
-      const r = CHERRY_RADIUS;
-
-      // Two red circles
-      ctx.fillStyle = '#FF0000';
-      ctx.beginPath();
-      ctx.arc(fx - r * 0.5, bottomY + r * 0.2, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(fx + r * 0.5, bottomY + r * 0.2, r, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Green stem
-      ctx.strokeStyle = '#00FF00';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(fx, bottomY + r * 0.2 - r);
-      ctx.lineTo(fx, bottomY - r * 1.2);
-      ctx.stroke();
-    }
+    recentFruits(gameState.level).forEach((fruit, i) => {
+      drawFruit(ctx, (25 - i * 2) * CELL, BOTTOM_Y, fruit);
+    });
   }
 }

@@ -1,18 +1,33 @@
-import { CELL, MAZE_COLS, MAZE_ROWS, MAZE_OFFSET_Y, BASE_SPEED, GHOST_SPEED_FACTOR, DIR, GHOST_MODE, FRIGHTENED_DURATION, FRIGHTENED_FLASH_START, COLORS } from '../constants.js';
+import { CELL, MAZE_COLS, MAZE_ROWS, MAZE_OFFSET_Y, MAX_SPEED, TUNNEL_ROW, DOOR_X, DIR, GHOST_MODE } from '../constants.js';
 import { MAZE_DATA } from '../maze.js';
+import { getLevel } from '../levels.js';
+import { gameState } from '../systems/gameState.js';
+import { drawGhost, drawGhostEyes, drawFrightenedGhost } from '../sprites.js';
+
+const DOOR_TILE = 5;
+const HOUSE_SPEED = 0.4; // fractions of MAX_SPEED
+const EYES_SPEED = 1.6;
+const FEET_FRAME_DURATION = 8 / 60;
+const FLASH_FRAME_MS = (14 / 60) * 1000;
+
+const centerOf = (tile) => tile * CELL + CELL / 2;
+const OUTSIDE_Y = centerOf(11); // corridor just above the door
+const HOUSE_Y = centerOf(14);
 
 export function isGhostPassable(row, col) {
   if (row < 0 || row >= MAZE_ROWS) return false;
-  if (col < 0 || col >= MAZE_COLS) return true; // tunnel
+  if (col < 0 || col >= MAZE_COLS) return row === TUNNEL_ROW;
   const t = MAZE_DATA[row][col];
   return t !== 1; // everything except walls
 }
 
 export function getAvailableDirections(row, col, currentDir) {
   const reverse = { x: -currentDir.x, y: -currentDir.y };
-  const dirs = [DIR.UP, DIR.DOWN, DIR.LEFT, DIR.RIGHT];
+  // Arcade tie-break order. Ghosts never wander in through the house door.
+  const dirs = [DIR.UP, DIR.LEFT, DIR.DOWN, DIR.RIGHT];
   return dirs.filter(d => {
     if (d.x === reverse.x && d.y === reverse.y) return false;
+    if (MAZE_DATA[row + d.y]?.[col + d.x] === DOOR_TILE) return false;
     return isGhostPassable(row + d.y, col + d.x);
   });
 }
@@ -35,16 +50,12 @@ export class Ghost {
     this.mode = 'scatter';
     this.inHouse = inHouse;
     this.exitingHouse = false;
-    this.speed = BASE_SPEED * GHOST_SPEED_FACTOR;
-    this.targetTile = scatterTarget;
+    this.enteringHouse = false;
+    this.hidden = false; // while the points for eating it are shown
     this.chaseTargetFn = null;
-    this.dotThreshold = 0;
     this.animTimer = 0;
-    this.prevTile = null;
-    this._bobDir = 1;
     this.frightenedTimer = 0;
     this.eaten = false;
-    this.homeTarget = { col: 14, row: 14 };
   }
 
   getTile() {
@@ -55,7 +66,7 @@ export class Ghost {
   }
 
   reverseDirection() {
-    this.dir = { x: -this.dir.x, y: -this.dir.y };
+    this.dir = { x: -this.dir.x || 0, y: -this.dir.y || 0 };
   }
 
   enterFrightened() {
@@ -71,123 +82,108 @@ export class Ghost {
     this.frightenedTimer += dt * 1000;
   }
 
+  /** Current speed as a fraction of MAX_SPEED */
+  getSpeed() {
+    if (this.mode === GHOST_MODE.EATEN) return EYES_SPEED;
+    if (this.inHouse) return HOUSE_SPEED;
+
+    const level = getLevel(gameState.level);
+    const { row, col } = this.getTile();
+    if (row === TUNNEL_ROW && (col <= 5 || col >= 22)) return level.tunnel;
+    if (this.mode === GHOST_MODE.FRIGHTENED) return level.ghostFright;
+    if (this.name === 'blinky') {
+      // "Cruise Elroy": Blinky speeds up as the dots run out
+      if (gameState.dotsRemaining <= level.elroyDots / 2) return level.elroy[1];
+      if (gameState.dotsRemaining <= level.elroyDots) return level.elroy[0];
+    }
+    return level.ghost;
+  }
+
   update(dt, pacman, blinky) {
     this.animTimer += dt;
+    const step = this.getSpeed() * MAX_SPEED * dt;
 
-    if (this.inHouse && !this.exitingHouse) {
-      // Bob up/down between row 13.5 and row 15
-      const minY = 13.5 * CELL + CELL / 2;
-      const maxY = 15 * CELL + CELL / 2;
-      const halfSpeed = BASE_SPEED * GHOST_SPEED_FACTOR * 0.5;
-      this.y += this._bobDir * halfSpeed * dt;
-      if (this.y <= minY) { this.y = minY; this._bobDir = 1; }
-      if (this.y >= maxY) { this.y = maxY; this._bobDir = -1; }
+    if (this.enteringHouse) this._enterHouse(step);
+    else if (this.exitingHouse) this._exitHouse(step);
+    else if (this.inHouse) this._bob(step);
+    else this._walk(step, pacman, blinky);
+  }
+
+  _bob(step) {
+    if (this.dir.y === 0) this.dir = DIR.UP;
+    this.y += this.dir.y * step;
+    const range = CELL / 2;
+    if (this.y <= HOUSE_Y - range) this.dir = DIR.DOWN;
+    if (this.y >= HOUSE_Y + range) this.dir = DIR.UP;
+    this.y = Math.max(HOUSE_Y - range, Math.min(HOUSE_Y + range, this.y));
+  }
+
+  _exitHouse(step) {
+    const toDoor = DOOR_X - this.x;
+    if (toDoor !== 0) {
+      this.dir = toDoor > 0 ? DIR.RIGHT : DIR.LEFT;
+      this.x = Math.abs(toDoor) <= step ? DOOR_X : this.x + Math.sign(toDoor) * step;
       return;
     }
-
-    if (this.exitingHouse) {
-      const gateX = 13.5 * CELL + CELL / 2;
-      const gateY = 12 * CELL + CELL / 2;
-      const exitY = 11 * CELL + CELL / 2;
-      const moveSpeed = BASE_SPEED * GHOST_SPEED_FACTOR * 0.5;
-
-      // Move horizontally to gate center
-      if (Math.abs(this.x - gateX) > 1) {
-        this.x += (gateX > this.x ? 1 : -1) * moveSpeed * dt;
-        return;
-      }
-      this.x = gateX;
-
-      // Move up through gate
-      if (this.y > gateY) {
-        this.y -= moveSpeed * dt;
-        return;
-      }
-
-      // Move up to row 11
-      if (this.y > exitY) {
-        this.y -= moveSpeed * dt;
-        return;
-      }
-
-      this.y = exitY;
+    this.dir = DIR.UP;
+    this.y -= step;
+    if (this.y <= OUTSIDE_Y) {
+      this.y = OUTSIDE_Y;
       this.inHouse = false;
       this.exitingHouse = false;
       this.dir = DIR.LEFT;
-      return;
     }
+  }
 
-    // Eaten mode: rush back to ghost house
-    if (this.mode === GHOST_MODE.EATEN) {
-      const tile = this.getTile();
-      // Reached the gate area — reset into house
-      if (tile.row >= 11 && tile.row <= 12 && (tile.col === 13 || tile.col === 14)) {
-        this.eaten = false;
-        this.mode = GHOST_MODE.SCATTER; // reset mode so ghost regenerates as normal on exit
-        this.x = 14 * CELL + CELL / 2;
-        this.y = 14 * CELL + CELL / 2;
-        this.exitingHouse = true;
-        this.inHouse = false;
-        return;
+  /** Eyes drop in through the door, then the ghost revives and heads back out. */
+  _enterHouse(step) {
+    this.dir = DIR.DOWN;
+    this.y += step;
+    if (this.y >= HOUSE_Y) {
+      this.y = HOUSE_Y;
+      this.enteringHouse = false;
+      this.eaten = false;
+      this.mode = GHOST_MODE.SCATTER; // ghostManager syncs this once it is outside
+      this.inHouse = true;
+      this.exitingHouse = true;
+    }
+  }
+
+  /** Move through the maze, choosing a new direction at each tile centre. */
+  _walk(step, pacman, blinky) {
+    while (step > 0) {
+      const { row, col } = this.getTile();
+      let toCenter = (centerOf(col) - this.x) * this.dir.x + (centerOf(row) - this.y) * this.dir.y;
+      const reachesThisTile = toCenter > 1e-6;
+      if (!reachesThisTile) toCenter += CELL;
+      const move = Math.min(step, toCenter);
+
+      if (this.mode === GHOST_MODE.EATEN && Math.abs(this.y - OUTSIDE_Y) < 1e-6) {
+        const toDoor = (DOOR_X - this.x) * this.dir.x;
+        if (toDoor >= 0 && toDoor <= move) {
+          this.x = DOOR_X;
+          this.y = OUTSIDE_Y;
+          this.enteringHouse = true;
+          return;
+        }
       }
 
-      this.speed = BASE_SPEED * GHOST_SPEED_FACTOR * 2;
-      this.x += this.dir.x * this.speed * dt;
-      this.y += this.dir.y * this.speed * dt;
+      this.x += this.dir.x * move;
+      this.y += this.dir.y * move;
+      step -= move;
 
-      // Tunnel wrap
-      if (this.x < 0) {
-        this.x = MAZE_COLS * CELL;
-      } else if (this.x > MAZE_COLS * CELL) {
-        this.x = 0;
+      if (move === toCenter) {
+        const nextCol = reachesThisTile ? col : col + this.dir.x;
+        const nextRow = reachesThisTile ? row : row + this.dir.y;
+        this.x = centerOf(nextCol); // cancel rounding drift
+        this.y = centerOf(nextRow);
+        this.pickDirection(nextRow, nextCol, pacman, blinky);
       }
 
-      const currentTile = this.getTile();
-      if (this.prevTile === null ||
-          currentTile.col !== this.prevTile.col ||
-          currentTile.row !== this.prevTile.row) {
-        this.x = currentTile.col * CELL + CELL / 2;
-        this.y = currentTile.row * CELL + CELL / 2;
-        this.pickDirection(currentTile.row, currentTile.col, pacman, blinky);
-      }
-      this.prevTile = { col: currentTile.col, row: currentTile.row };
-      return;
+      // Tunnel wrap, one tile beyond each edge so it slides fully out of view
+      if (this.x < -CELL) this.x += (MAZE_COLS + 2) * CELL;
+      else if (this.x > (MAZE_COLS + 1) * CELL) this.x -= (MAZE_COLS + 2) * CELL;
     }
-
-    // Normal movement
-    const tile = this.getTile();
-
-    // Speed adjustments
-    if (tile.row === 14 && (tile.col <= 5 || tile.col >= 22)) {
-      this.speed = BASE_SPEED * GHOST_SPEED_FACTOR * 0.5; // tunnel
-    } else if (this.mode === GHOST_MODE.FRIGHTENED) {
-      this.speed = BASE_SPEED * GHOST_SPEED_FACTOR * 0.5;
-    } else {
-      this.speed = BASE_SPEED * GHOST_SPEED_FACTOR;
-    }
-
-    // Move
-    this.x += this.dir.x * this.speed * dt;
-    this.y += this.dir.y * this.speed * dt;
-
-    // Tunnel wrap
-    if (this.x < 0) {
-      this.x = MAZE_COLS * CELL;
-    } else if (this.x > MAZE_COLS * CELL) {
-      this.x = 0;
-    }
-
-    // Tile center detection
-    const currentTile = this.getTile();
-    if (this.prevTile === null ||
-        currentTile.col !== this.prevTile.col ||
-        currentTile.row !== this.prevTile.row) {
-      // Snap to tile center
-      this.x = currentTile.col * CELL + CELL / 2;
-      this.y = currentTile.row * CELL + CELL / 2;
-      this.pickDirection(currentTile.row, currentTile.col, pacman, blinky);
-    }
-    this.prevTile = { col: currentTile.col, row: currentTile.row };
   }
 
   pickDirection(row, col, pacman, blinky) {
@@ -202,7 +198,7 @@ export class Ghost {
 
     // Eaten mode: target above gate
     if (this.mode === GHOST_MODE.EATEN) {
-      const target = { col: 14, row: 11 };
+      const target = { col: 13, row: 11 };
       let bestDir = available[0];
       let bestDist = Infinity;
       for (const d of available) {
@@ -253,104 +249,18 @@ export class Ghost {
   }
 
   draw(ctx) {
-    const r = CELL * 0.45;
-    const cx = this.x;
-    const cy = this.y + MAZE_OFFSET_Y;
+    if (this.hidden) return;
+    const y = this.y + MAZE_OFFSET_Y;
+    const feet = Math.floor(this.animTimer / FEET_FRAME_DURATION) % 2;
 
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    // Eaten: draw only eyes
     if (this.mode === GHOST_MODE.EATEN) {
-      this._drawEyes(ctx, r);
-      ctx.restore();
-      return;
-    }
-
-    // Frightened: blue/white body with spooked face
-    if (this.mode === GHOST_MODE.FRIGHTENED) {
-      // Body color: blue, or flash blue/white
-      if (this.frightenedTimer >= FRIGHTENED_FLASH_START) {
-        const flashIndex = Math.floor(this.frightenedTimer / 200) % 2;
-        ctx.fillStyle = flashIndex === 0 ? COLORS.FRIGHTENED : COLORS.FRIGHTENED_FLASH;
-      } else {
-        ctx.fillStyle = COLORS.FRIGHTENED;
-      }
-
-      this._drawBody(ctx, r);
-
-      // Spooked face: small dot eyes
-      const eyeOffsetX = r * 0.3;
-      ctx.fillStyle = '#FFFFFF';
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.arc(side * eyeOffsetX, -r * 0.15, r * 0.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Wavy mouth
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      const mouthY = r * 0.25;
-      const segments = 4;
-      const mouthWidth = r * 1.2;
-      const startX = -mouthWidth / 2;
-      ctx.moveTo(startX, mouthY);
-      for (let i = 0; i <= segments; i++) {
-        const mx = startX + (i / segments) * mouthWidth;
-        const my = mouthY + (i % 2 === 0 ? 0 : -r * 0.15);
-        ctx.lineTo(mx, my);
-      }
-      ctx.stroke();
-
-      ctx.restore();
-      return;
-    }
-
-    // Normal ghost drawing
-    ctx.fillStyle = this.color;
-    this._drawBody(ctx, r);
-    this._drawEyes(ctx, r);
-
-    ctx.restore();
-  }
-
-  _drawBody(ctx, r) {
-    ctx.beginPath();
-    ctx.arc(0, 0, r, Math.PI, 0, false);
-
-    const phase = this.animTimer * 5;
-    const bumps = 3;
-    const bumpWidth = (2 * r) / bumps;
-    ctx.lineTo(r, r * 0.6);
-    for (let i = bumps - 1; i >= 0; i--) {
-      const bx = -r + (i + 0.5) * bumpWidth;
-      const by = r * 0.6 + Math.sin(phase + i) * r * 0.2;
-      ctx.lineTo(bx + bumpWidth / 2, by);
-      ctx.lineTo(bx, r * 0.6);
-    }
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  _drawEyes(ctx, r) {
-    const eyeOffsetX = r * 0.3;
-    const eyeW = r * 0.25;
-    const eyeH = r * 0.35;
-    for (const side of [-1, 1]) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.ellipse(side * eyeOffsetX, -r * 0.15, eyeW, eyeH, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Pupil
-      ctx.fillStyle = '#0000FF';
-      const pupilOX = this.dir.x * eyeW * 0.35;
-      const pupilOY = this.dir.y * eyeH * 0.35;
-      ctx.beginPath();
-      ctx.arc(side * eyeOffsetX + pupilOX, -r * 0.15 + pupilOY, r * 0.1, 0, Math.PI * 2);
-      ctx.fill();
+      drawGhostEyes(ctx, this.x, y, this.dir);
+    } else if (this.mode === GHOST_MODE.FRIGHTENED) {
+      const flashTime = this.frightenedTimer - getLevel(gameState.level).frightFlashStart;
+      const white = flashTime >= 0 && Math.floor(flashTime / FLASH_FRAME_MS) % 2 === 0;
+      drawFrightenedGhost(ctx, this.x, y, white, feet);
+    } else {
+      drawGhost(ctx, this.x, y, this.color, this.dir, feet);
     }
   }
 }

@@ -1,8 +1,10 @@
-import { CELL, MAZE_OFFSET_Y, SCORE } from '../constants.js';
+import { CELL, COLORS, MAZE_OFFSET_Y, SCORE } from '../constants.js';
 import { gameState } from '../systems/gameState.js';
 import { soundManager } from '../systems/soundManager.js';
+import { getFruit } from '../levels.js';
+import { drawFruit, drawPoints } from '../sprites.js';
 
-const FRUIT_COL = 14;
+const FRUIT_COL = 13.5; // straddles columns 13 and 14, below the ghost house
 const FRUIT_ROW = 17;
 const FRUIT_TIMEOUT = 10; // seconds
 const FRUIT_SPAWN_DOTS = [70, 170]; // dots eaten triggers
@@ -51,14 +53,15 @@ export class Fruit {
   checkCollection(pacman) {
     if (!this.active) return false;
     const tile = pacman.getTile();
-    if (tile.col === FRUIT_COL && tile.row === FRUIT_ROW) {
+    if (Math.abs(tile.col - FRUIT_COL) < 1 && tile.row === FRUIT_ROW) {
       this.active = false;
       soundManager.playFruit();
-      gameState.addScore(SCORE.CHERRY);
+      const points = SCORE[getFruit(gameState.level)];
+      gameState.addScore(points);
       this.scorePopup = {
         x: FRUIT_COL * CELL + CELL / 2,
         y: FRUIT_ROW * CELL + MAZE_OFFSET_Y + CELL / 2,
-        text: String(SCORE.CHERRY),
+        points,
         timer: 1.0,
       };
       return true;
@@ -70,37 +73,11 @@ export class Fruit {
     if (this.active) {
       const x = FRUIT_COL * CELL + CELL / 2;
       const y = FRUIT_ROW * CELL + MAZE_OFFSET_Y + CELL / 2;
-      const r = CELL * 0.25;
-
-      // Two red circles (cherry pair)
-      ctx.fillStyle = '#FF0000';
-      ctx.beginPath();
-      ctx.arc(x - r * 0.7, y + r * 0.3, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(x + r * 0.7, y + r * 0.3, r, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Green stems
-      ctx.strokeStyle = '#00FF00';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x - r * 0.7, y + r * 0.3 - r);
-      ctx.quadraticCurveTo(x - r * 0.2, y - r * 1.5, x, y - r * 1.2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(x + r * 0.7, y + r * 0.3 - r);
-      ctx.quadraticCurveTo(x + r * 0.2, y - r * 1.5, x, y - r * 1.2);
-      ctx.stroke();
+      drawFruit(ctx, x, y, getFruit(gameState.level));
     }
-
-    // Score popup
     if (this.scorePopup) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = `${CELL * 0.6}px monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.scorePopup.text, this.scorePopup.x, this.scorePopup.y);
+      const { x, y, points } = this.scorePopup;
+      drawPoints(ctx, x, y, points, COLORS.PINKY);
     }
   }
 
